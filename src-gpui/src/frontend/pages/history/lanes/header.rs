@@ -108,6 +108,9 @@ impl Desktop {
             .child(extras)
             .child(self.history_overlay_title(lane, draw, axes, height, window, cx));
         // Over the right axis: what removes the lane.
+        let remove_focus = self
+            .focus_for(&format!("history-lane-remove-{id}"), cx)
+            .tab_stop(true);
         let gutter = div()
             .w(px(GUTTER))
             .flex_shrink_0()
@@ -126,8 +129,7 @@ impl Desktop {
                     .justify_center()
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
+                    .map(|d| Self::shown_when_reached(d, &remove_focus, group, window))
                     .hover(move |s| s.bg(p.hover_strong))
                     .child(icon("CloseIcon", p.muted).size(px(14.)))
                     .child(layout::anchor_probe(
@@ -139,7 +141,8 @@ impl Desktop {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.history_command(Command::RemoveLane(id), window, cx)
-                    })),
+                    }))
+                    .map(|d| self.pressable(d, label("history.lane.remove"))),
             )
         } else {
             gutter
@@ -210,7 +213,7 @@ impl Desktop {
                     .text_size(theme::font(VALUE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
-                    .child(name),
+                    .child(name.clone()),
             )
             .child(
                 div()
@@ -238,6 +241,7 @@ impl Desktop {
                 let make = move |reading| Command::Reading(id, reading);
                 this.history_open_readings(menu, make, &anchor, window, cx);
             }))
+            .map(|d| self.pressable(d, name))
             .into_any_element()
     }
 
@@ -416,7 +420,8 @@ impl Desktop {
                         .child(icon("CloseIcon", p.muted).size(px(12.)))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.history_command(Command::Curve(None), window, cx)
-                        })),
+                        }))
+                        .map(|d| self.pressable(d, label("history.overlay.remove"))),
                 )
                 .into_any_element(),
         )
@@ -440,12 +445,15 @@ impl Desktop {
         let anchor = format!("history-overlay-{id}");
         let probe = layout::anchor_probe(anchor.clone(), self.nav.anchors.clone());
         let size = theme::font(SMALL);
+        // One for both forms: choosing an overlay keeps the keyboard here.
+        let focus = self.focus_for(&anchor, cx).tab_stop(true);
         let overlay = lane
             .overlay
             .as_deref()
             .and_then(|overlay| self.history_reading(overlay));
         let shape = div()
             .id(("history-overlay", id))
+            .track_focus(&focus)
             .relative()
             .flex()
             .items_center()
@@ -461,8 +469,7 @@ impl Desktop {
                 .flex_shrink_0()
                 .gap(px(4.))
                 .px(px(6.))
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
+                .map(|d| Self::shown_when_reached(d, &focus, group, window))
                 .hover(move |s| s.bg(p.hover_strong).text_color(p.ink))
                 .child(icon("PlusIcon", p.muted).size(px(12.)))
                 .child(label("history.overlay.add"))
@@ -482,6 +489,7 @@ impl Desktop {
                     let make = move |reading| Command::Overlay(id, Some(reading));
                     this.history_open_readings(menu, make, &anchor, window, cx);
                 }))
+                .map(|d| self.pressable(d, label("history.overlay.add")))
                 .into_any_element();
         };
         let tight = self
@@ -539,6 +547,9 @@ impl Desktop {
             label("history.overlay.change")
         };
         // Before the name, away from what removes the lane.
+        let remove_focus = self
+            .focus_for(&format!("history-overlay-remove-{id}"), cx)
+            .tab_stop(true);
         let remove = div()
             .id(("history-overlay-remove", id))
             .relative()
@@ -549,8 +560,7 @@ impl Desktop {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .opacity(0.)
-            .group_hover(group, |s| s.opacity(1.))
+            .map(|d| Self::shown_when_reached(d, &remove_focus, group, window))
             .hover(move |s| s.bg(p.hover_strong))
             .child(icon("CloseIcon", p.muted).size(px(12.)))
             .child(layout::anchor_probe(
@@ -559,8 +569,14 @@ impl Desktop {
             ))
             .tooltip(|window, cx| widgets::tooltip(label("history.overlay.remove"), window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // It goes with the overlay: the keyboard stays with what adds
+                // another.
+                if window.last_input_was_keyboard() {
+                    focus.focus(window, cx);
+                }
                 this.history_command(Command::Overlay(id, None), window, cx)
-            }));
+            }))
+            .map(|d| self.pressable(d, label("history.overlay.remove")));
         let change = shape
             .flex_shrink(1.)
             .min_w_0()
@@ -583,7 +599,8 @@ impl Desktop {
                 };
                 let make = move |reading| Command::Overlay(id, Some(reading));
                 this.history_open_readings(menu, make, &anchor, window, cx);
-            }));
+            }))
+            .map(|d| self.pressable(d, overlay.long.clone()));
         div()
             .flex()
             .flex_shrink(1.)

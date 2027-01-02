@@ -817,8 +817,9 @@ impl Desktop {
                 this.composition_settled(window, cx);
                 this.note_search_input_observed(window, cx);
             }));
-        // Intercept Tab, Enter, Up/Down, and Esc for the search suggestion
-        // popover before GPUI keybindings (`FocusNext`, `Input::Enter`) run.
+        // Intercept Tab over an open menu, and Tab, Enter, Up/Down, and Esc for
+        // the search suggestion popover, before GPUI keybindings (`FocusNext`,
+        // `Input::Enter`) run.
         let main_window = window.window_handle();
         let desktop = cx.weak_entity();
         this.subscriptions
@@ -828,7 +829,8 @@ impl Desktop {
                 }
                 let consumed = desktop
                     .update(cx, |this, cx| {
-                        this.intercept_search_suggest_key(&event.keystroke, window, cx)
+                        this.close_menu_on_tab(&event.keystroke, window, cx)
+                            || this.intercept_search_suggest_key(&event.keystroke, window, cx)
                     })
                     .unwrap_or(false);
                 if consumed {
@@ -837,6 +839,7 @@ impl Desktop {
             }));
         this.publish_monitor_state();
         this.watch_menu_window(window, cx);
+        this.watch_lost_focus(window, cx);
         let owner = cx.weak_entity();
         this.subscriptions
             .push(window.observe_window_visibility(move |visibility, _, cx| {

@@ -245,6 +245,7 @@ impl Desktop {
                 };
                 this.history_open_readings(menu, Command::AddLane, "history-add-lane", window, cx);
             }))
+            .map(|d| self.pressable(d, label(text)))
             .into_any_element()
     }
 }

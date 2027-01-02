@@ -80,6 +80,8 @@ pub(super) struct Naming {
     id: String,
     /// Just made, of `source`: as the presets were before, for Esc.
     fresh: Option<(Presets, String)>,
+    /// What had the keyboard when a key opened the box: it gets it back.
+    back: Option<FocusHandle>,
 }
 
 /// The tabs as drawn: dragging, scrolling and what is to be brought into view.
@@ -599,7 +601,10 @@ impl Desktop {
             }
         };
         input.update(cx, |state, cx| state.set_value(name, window, cx));
-        self.perf.history.presets.naming = Some(Naming { id, fresh });
+        let back = window
+            .focused(cx)
+            .filter(|_| window.last_input_was_keyboard());
+        self.perf.history.presets.naming = Some(Naming { id, fresh, back });
         self.perf.history.presets.strip.reveal.set(true);
         Self::focus_search_input(&input, window, cx);
         cx.notify();
@@ -625,7 +630,8 @@ impl Desktop {
         });
         let (typed, focused) = typed.unwrap_or_default();
         if focused {
-            self.nav.focus.focus(window, cx);
+            let back = naming.back.as_ref().unwrap_or(&self.nav.focus);
+            back.focus(window, cx);
         }
         if !keep {
             if let Some((before, _)) = naming.fresh {
@@ -1016,14 +1022,13 @@ impl Desktop {
                     .into_any_element()
             } else {
                 let offset = strip.order.offset(LIST, list, &id, now);
+                let anchor = preset_anchor(&id);
                 let tab = self
                     .history_preset_tab(&face, on, values, cx)
+                    .track_focus(&self.focus_for(&anchor, cx).tab_stop(true))
                     .child(at())
-                    .child(layout::anchor_probe(
-                        format!("history-preset-{id}"),
-                        self.nav.anchors.clone(),
-                    ));
-                shifted(tab, offset, 1.).into_any_element()
+                    .child(layout::anchor_probe(anchor, self.nav.anchors.clone()));
+                shifted(self.keyed(tab), offset, 1.).into_any_element()
             };
             parts[part].1.push(element);
         }
@@ -1035,6 +1040,7 @@ impl Desktop {
             .flex()
             .items_center()
             .track_scroll(&strip.scroll)
+            .map(|row| scrollbar::follows_focus(row, &strip.scroll, Axis::Horizontal))
             .overflow_x_scroll()
             .role(Role::TabList)
             .aria_label(label("history.preset.all"))
@@ -1159,11 +1165,21 @@ impl Desktop {
                 this.history_preset_command(command.clone(), window, cx);
             })
         };
-        let (create, restore, list) = (
+        let (create, list) = (
             act(PresetCommand::Create(shown.clone())),
-            act(PresetCommand::Restore(shown.clone())),
             act(PresetCommand::List),
         );
+        // This button goes with the changes: the keyboard moves to the tab.
+        let restore = {
+            let tab = self.focus_for(&preset_anchor(&shown), cx);
+            let command = PresetCommand::Restore(shown.clone());
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if window.last_input_was_keyboard() {
+                    tab.focus(window, cx);
+                }
+                this.history_preset_command(command.clone(), window, cx);
+            })
+        };
         let back = overflow.then(|| arrow(self, false, cx));
         let on = overflow.then(|| arrow(self, true, cx));
         let tip = tr!(
@@ -1310,13 +1326,14 @@ impl Desktop {
     ) -> Stateful<Div> {
         let p = self.nav.palette;
         let (press, menu) = (face.id.clone(), face.id.clone());
+        let (pick, keyed) = (face.id.clone(), face.id.clone());
         let (own, tip) = (face.own, SharedString::from(face.tip.clone()));
         let spoken = match &face.value {
             Some((value, ..)) => format!("{}, {value}", face.name),
             None => face.name.clone(),
         };
         div()
-            .id(SharedString::from(format!("history-preset-{}", face.id)))
+            .id(SharedString::from(preset_anchor(&face.id)))
             .relative()
             .flex_none()
             .h(px(HEIGHT))
@@ -1408,7 +1425,18 @@ impl Desktop {
                     cx.notify();
                 }),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.history_press_over(window, cx)))
+            // A press starts a drag, which shows the preset as it ends.
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    let command = PresetCommand::Pick(pick.clone());
+                    this.history_preset_command(command, window, cx);
+                } else {
+                    this.history_press_over(window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                this.history_preset_tab_key(&keyed, own, &event.keystroke, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -1417,6 +1445,34 @@ impl Desktop {
                     cx.stop_propagation();
                 }),
             )
+    }
+
+    /// Keys on the focused tab of `id`: the Menu key opens its menu under it,
+    /// F2 names it, where the page's F2 (`history_preset_key`) names the one on
+    /// screen.
+    fn history_preset_tab_key(
+        &mut self,
+        id: &str,
+        own: bool,
+        stroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if menus::asks_for_menu(stroke) {
+            let anchor = preset_anchor(id);
+            let tab = self.nav.anchors.borrow().get(anchor.as_str()).copied();
+            let items = self.history_preset_menu(id);
+            self.open_popup(items, window, cx);
+            if let Some(tab) = tab {
+                self.place_menu_by(tab, window, cx);
+            }
+        } else if own && stroke.key == "f2" && !stroke.modifiers.modified() {
+            let command = PresetCommand::Rename(id.to_owned());
+            self.history_preset_command(command, window, cx);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
     }
 
     /// The tab of a preset being named: a box for its name.
@@ -1444,6 +1500,11 @@ impl Desktop {
             cx,
         )))
     }
+}
+
+/// What the tab of `id` is found by: its place, and its focus handle.
+fn preset_anchor(id: &str) -> String {
+    format!("history-preset-{id}")
 }
 
 /// A tab as it will be drawn.

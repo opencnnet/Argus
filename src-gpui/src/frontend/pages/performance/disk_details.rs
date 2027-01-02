@@ -953,6 +953,11 @@ impl Desktop {
         );
         let shown = *state.read(cx);
         let owner = cx.entity().downgrade();
+        let text = label(if shown {
+            "performance.disk.hide"
+        } else {
+            "performance.disk.show"
+        });
         div()
             .min_w_0()
             .flex()
@@ -966,22 +971,21 @@ impl Desktop {
                 "•".repeat(12)
             }))
             .child(
-                div()
-                    .id(SharedString::from(format!("disk-serial-toggle-{index}")))
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_size(theme::font(12.))
-                    .text_color(p.accent)
-                    .cursor_pointer()
-                    .child(label(if shown {
-                        "performance.disk.hide"
-                    } else {
-                        "performance.disk.show"
-                    }))
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |shown, _| *shown = !*shown);
-                        let _ = owner.update(cx, |_, cx| cx.notify());
-                    }),
+                self.pressable(
+                    div()
+                        .id(SharedString::from(format!("disk-serial-toggle-{index}")))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(theme::font(12.))
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .child(text.clone())
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |shown, _| *shown = !*shown);
+                            let _ = owner.update(cx, |_, cx| cx.notify());
+                        }),
+                    text,
+                ),
             )
             .into_any_element()
     }

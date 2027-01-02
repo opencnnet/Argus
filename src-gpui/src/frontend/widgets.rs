@@ -1,6 +1,6 @@
 //! Shared native controls and short, reduced-motion-aware transitions.
 use super::*;
-use gpui_kit::base::ElementExt;
+use gpui_kit::base::{A11yDisabledExt, ElementExt};
 
 /// Shared button faces: plain, accent, danger and ghost.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1042,6 +1042,54 @@ impl Desktop {
             })
             .when(!text.is_empty(), |b| b.child(text))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// Makes a hand-drawn box with a click a button to the keyboard and to
+    /// assistive technology, named `name`: Tab stops at it, what scrolls
+    /// around it brings it into view (`scrollbar::follows_focus`), and Enter
+    /// or Space clicks it instead of reaching the page, which has uses of its
+    /// own for them. A press still gives the keyboard to the page.
+    pub(in crate::frontend) fn pressable<N: Into<SharedString>>(
+        &self,
+        face: Stateful<Div>,
+        name: N,
+    ) -> impl IntoElement + use<N> {
+        self.keyed(face.role(Role::Button).aria_label(name))
+    }
+
+    /// `pressable` for a box that has a role and a name of its own, such as a
+    /// tab.
+    pub(in crate::frontend) fn keyed(&self, face: Stateful<Div>) -> impl IntoElement + use<> {
+        let page = self.nav.focus.clone();
+        face.tab_index(0)
+            .on_key_down(|event, _, cx| {
+                let stroke = &event.keystroke;
+                if matches!(stroke.key.as_str(), "enter" | "space") && !stroke.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                }
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                page.focus(window, cx);
+                window.prevent_default();
+            })
+            // The library's root of a control, which reports where it is.
+            .a11y_disabled(false)
+    }
+
+    /// Shows `face`, a control hidden until the pointer is in `group`, while
+    /// the keyboard is on it too. `focus` is its handle (`focus_for`), kept
+    /// from frame to frame; `pressable` comes after.
+    pub(in crate::frontend) fn shown_when_reached(
+        face: Stateful<Div>,
+        focus: &FocusHandle,
+        group: SharedString,
+        window: &Window,
+    ) -> Stateful<Div> {
+        let reached = focus.is_focused(window) && window.last_input_was_keyboard();
+        face.track_focus(focus)
+            .opacity(if reached { 1. } else { 0. })
+            .group_hover(group, |s| s.opacity(1.))
     }
 
     /// A persistent focus handle for a control drawn every frame.
